@@ -1,6 +1,13 @@
 {
     "java.project.referencedLibraries": [
-        "lib/**/*.jar",
-        "c:\\Users\\user\\Downloads\\jfreechart-1.5.4.jar"
+        "c:\\Users\\user\\edu-flat\\lib\\jfreechart-1.5.4 (1).jar"
+    ],
+    "java.compiler.pbpreferences": {
+        "org.eclipse.jdt.core.compiler.codegen.targetPlatform": "21",
+        "org.eclipse.jdt.core.compiler.compliance": "21",
+        "org.eclipse.jdt.core.compiler.source": "21"
+    },
+    "java.project.sourcePaths": [
+        "src"
     ]
 }

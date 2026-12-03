@@ -1,28 +1,112 @@
 package view;
 
-import org.jfree.chart.ChartFactory;
+import controller.AnalysisManager;
+import controller.Database;
+import controller.GradeManager;
+import controller.StudentManager;
+import model.Chart;
+import model.Goal;
+import model.Grade;
+import model.Question;
+import model.Report;
+import model.Statistics;
+import model.Student;
 import org.jfree.chart.ChartPanel;
 import org.jfree.chart.JFreeChart;
-import org.jfree.data.category.DefaultCategoryDataset;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
-import javax.swing.border.TitledBorder;
+import javax.swing.border.MatteBorder;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import javax.swing.table.DefaultTableModel;
 import java.awt.*;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.text.ParseException;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * 에듀 플랫(Edu Flat)의 메인 사용자 인터페이스 화면
  */
 public class MainFrame extends JFrame {
 
-    // 공통 디자인 요소 (폰트 및 색상)
-    private final Font MAIN_FONT = new Font("SansSerif", Font.PLAIN, 14);
-    private final Font TITLE_FONT = new Font("SansSerif", Font.BOLD, 16);
-    private final Color BG_COLOR = new Color(245, 247, 250); // 연한 배경색
-    private final Color PANEL_BG_COLOR = Color.WHITE;
+    private static final String[] SUBJECTS = Database.SUBJECTS;
+    private static final String[] ATTENDANCE = {"Present", "Absent"};
+    private static final String STATUS_ALL = "All";
+    private static final String STATUS_OPEN = "Unresolved";
+    private static final String STATUS_DONE = "Resolved";
+
+    private static final Color[] AVATAR_COLORS = {
+            new Color(63, 81, 181), new Color(0, 150, 136), new Color(233, 30, 99),
+            new Color(255, 152, 0), new Color(121, 85, 72), new Color(0, 121, 193)
+    };
+
+    // 컨트롤러
+    private final StudentManager studentManager = new StudentManager();
+    private final GradeManager gradeManager = new GradeManager();
+    private final AnalysisManager analysisManager = new AnalysisManager();
+
+    // 상태
+    private Student currentStudent;
+    private boolean refreshingList = false;
+    private boolean updatingExam = false;
+    private Report lastReport = null; // '취약점 분석 실행' 결과 (실행 전에는 null)
+
+    // 공통
+    private JLabel statusLabel;
+    private JLabel studentCountLabel;
+    private Avatar summaryAvatar;
+    private JLabel summaryName, summaryDetail;
+
+    // 좌측 학생 목록
+    private DefaultListModel<Student> listModel;
+    private JList<Student> studentList;
+    private JTextField searchField;
+
+    // Profile
+    private JLabel lblAvg, lblRank, lblWeak, lblUnresolved;
+    private JTextField tfStudentId, tfName, tfPersonalInfo;
+    private JComboBox<String> cbAttendance;
+    private JCheckBox chkAssignment;
+
+    // Grade Input
+    private JTextField tfExamName, tfExamDate;
+    private JComboBox<String> cbExam;
+    private DefaultTableModel scoreModel;
+    private JTable scoreTable;
+    private DefaultTableModel statsModel;
+
+    // Grade Trends
+    private JComboBox<String> cbTrendSubject;
+    private ChartPanel trendChartPanel;
+    private DefaultTableModel gradeTableModel;
+
+    // Wrong Answers
+    private JComboBox<String> cbWaStatus, cbWaSubject;
+    private DefaultTableModel waModel;
+    private JTable waTable;
+    private JLabel waSummaryLabel;
+    private final List<Question> visibleWrong = new ArrayList<>();
+
+    // Analysis
+    private JLabel lblRepSubject, lblRepType, lblRepAdvice;
+    private ChartPanel wrongChartPanel;
+    private JLabel lblGoal, eventLabel;
+    private JButton btnSetGoal, btnUpdateProgress;
+    private JSpinner spCompleted;
+    private JProgressBar progressBar;
 
     public MainFrame() {
-        // 시스템 기본 Look and Feel 적용 (더 깔끔한 UI 제공)
         try {
             UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
         } catch (Exception e) {
@@ -30,307 +114,1279 @@ public class MainFrame extends JFrame {
         }
 
         setTitle("Student Grade Management System - Edu Flat");
-        setSize(1050, 750);
+        setSize(1200, 860);
+        setMinimumSize(new Dimension(1000, 720));
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setLocationRelativeTo(null);
-        getContentPane().setBackground(BG_COLOR);
+        setJMenuBar(buildMenuBar());
 
-        // 메인 레이아웃 설정 (좌우 분할)
-        JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
-        splitPane.setDividerLocation(280);
-        splitPane.setDividerSize(5);
-        splitPane.setBorder(null);
+        JPanel root = new JPanel(new BorderLayout());
+        root.setBackground(Theme.BG);
+        root.add(buildHeader(), BorderLayout.NORTH);
 
-        // ==========================================
-        // 1. 좌측: 학생 목록 패널
-        // ==========================================
-        JPanel studentListPanel = new JPanel(new BorderLayout(10, 10));
-        studentListPanel.setBackground(PANEL_BG_COLOR);
-        studentListPanel.setBorder(BorderFactory.createCompoundBorder(
-                new EmptyBorder(15, 15, 15, 10),
-                createCustomTitledBorder("Students")
-        ));
+        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, buildStudentPanel(), buildTabs());
+        split.setDividerLocation(300);
+        split.setDividerSize(4);
+        split.setBorder(null);
+        split.setContinuousLayout(true);
+        split.setBackground(Theme.BG);
+        root.add(split, BorderLayout.CENTER);
 
-        JTextField searchField = new JTextField("Search by name or ID...");
-        searchField.setFont(MAIN_FONT);
-        searchField.setPreferredSize(new Dimension(0, 35));
-        searchField.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new Color(200, 200, 200)),
-                new EmptyBorder(5, 10, 5, 10)
-        ));
-        studentListPanel.add(searchField, BorderLayout.NORTH);
+        root.add(buildStatusBar(), BorderLayout.SOUTH);
 
-        DefaultListModel<String> listModel = new DefaultListModel<>();
-        listModel.addElement("Emma Johnson");
-        listModel.addElement("Liam Smith");
-        listModel.addElement("Olivia Brown");
-        listModel.addElement("Noah Williams");
+        setContentPane(root);
+        refreshStudentList();
+    }
 
-        JList<String> studentList = new JList<>(listModel);
-        studentListPanel.add(new JScrollPane(studentList), BorderLayout.CENTER);
+    // =========================================================
+    // 메뉴바 / 헤더 / 상태바
+    // =========================================================
+    private JMenuBar buildMenuBar() {
+        JMenuBar bar = new JMenuBar();
 
-        // 학생 추가/삭제 버튼 패널
-        JPanel listBtnPanel = new JPanel(new GridLayout(1, 2, 10, 0));
-        listBtnPanel.setBackground(PANEL_BG_COLOR);
-        JButton btnAddStudent = createStyledButton("Add");
-        JButton btnDeleteStudent = createStyledButton("Delete");
-        listBtnPanel.add(btnAddStudent);
-        listBtnPanel.add(btnDeleteStudent);
-        studentListPanel.add(listBtnPanel, BorderLayout.SOUTH);
+        JMenu file = new JMenu("File");
+        JMenuItem exit = new JMenuItem("Exit");
+        exit.addActionListener(e -> System.exit(0));
+        file.add(exit);
 
-        // [이벤트] 학생 추가 로직
-        btnAddStudent.addActionListener(e -> {
-            String newName = JOptionPane.showInputDialog(this, "Enter new student name:", "Add Student", JOptionPane.PLAIN_MESSAGE);
-            if (newName != null && !newName.trim().isEmpty()) {
-                listModel.addElement(newName); // UI 리스트에 추가
-                System.out.println("[Controller 호출] addStudent(" + newName + ")");
+        JMenu help = new JMenu("Help");
+        JMenuItem about = new JMenuItem("About");
+        about.addActionListener(e -> JOptionPane.showMessageDialog(this,
+                "Edu Flat\nStudent Grade Management System", "About", JOptionPane.INFORMATION_MESSAGE));
+        help.add(about);
+
+        bar.add(file);
+        bar.add(help);
+        return bar;
+    }
+
+    private JComponent buildHeader() {
+        JPanel header = new JPanel(new BorderLayout()) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setPaint(new GradientPaint(0, 0, Theme.PRIMARY_DARK, getWidth(), 0, Theme.PRIMARY));
+                g2.fillRect(0, 0, getWidth(), getHeight());
+                g2.dispose();
             }
-        });
-
-        // [이벤트] 학생 삭제 로직
-        btnDeleteStudent.addActionListener(e -> {
-            int selectedIndex = studentList.getSelectedIndex();
-            if (selectedIndex != -1) {
-                String selectedName = listModel.getElementAt(selectedIndex);
-                int confirm = JOptionPane.showConfirmDialog(this, "'" + selectedName + "' 학생을 정말 삭제하시겠습니까?", "Delete Student", JOptionPane.YES_NO_OPTION);
-                if (confirm == JOptionPane.YES_OPTION) {
-                    listModel.remove(selectedIndex); // UI 리스트에서 제거
-                    System.out.println("[Controller 호출] removeStudent(" + selectedName + ")");
-                }
-            } else {
-                JOptionPane.showMessageDialog(this, "삭제할 학생을 목록에서 먼저 선택해주세요.", "Warning", JOptionPane.WARNING_MESSAGE);
-            }
-        });
-
-        // ==========================================
-        // 2. 우측: 상세 정보 탭 패널
-        // ==========================================
-        JTabbedPane tabbedPane = new JTabbedPane();
-        tabbedPane.setFont(MAIN_FONT);
-        tabbedPane.setBorder(new EmptyBorder(15, 5, 15, 15));
-        tabbedPane.setBackground(BG_COLOR);
-
-        // ------------------------------------------
-        // 2-0. 학생 통합 정보 탭 (Student Profile)
-        // ------------------------------------------
-        JPanel profilePanel = new JPanel(new BorderLayout());
-        profilePanel.setBackground(PANEL_BG_COLOR);
-        profilePanel.setBorder(new EmptyBorder(30, 40, 30, 40));
-
-        JPanel profileForm = new JPanel(new GridLayout(4, 2, 15, 25));
-        profileForm.setBackground(PANEL_BG_COLOR);
-        
-        addFormField(profileForm, "Student ID:", new JTextField("S001"));
-        addFormField(profileForm, "Personal Info:", new JTextField("Emma Johnson (10th Grade, Class A)"));
-        addFormField(profileForm, "Attendance:", new JComboBox<>(new String[]{"Present", "Absent", "Tardy"}));
-        
-        JCheckBox assignmentCheck = new JCheckBox("Submitted", true);
-        assignmentCheck.setBackground(PANEL_BG_COLOR);
-        assignmentCheck.setFont(MAIN_FONT);
-        addFormField(profileForm, "Assignment:", assignmentCheck);
-
-        profilePanel.add(profileForm, BorderLayout.NORTH);
-
-        JPanel profileBtnPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        profileBtnPanel.setBackground(PANEL_BG_COLOR);
-        profileBtnPanel.add(createStyledButton("Update Profile"));
-        profilePanel.add(profileBtnPanel, BorderLayout.SOUTH);
-
-        tabbedPane.addTab("  Profile  ", profilePanel);
-
-        // ------------------------------------------
-        // 2-1. 성적 입력/수정 탭 (Grade Input)
-        // ------------------------------------------
-        JPanel gradeInputPanel = new JPanel(new BorderLayout());
-        gradeInputPanel.setBackground(PANEL_BG_COLOR);
-        gradeInputPanel.setBorder(new EmptyBorder(30, 40, 30, 40));
-
-        // 입력 폼 영역
-        JPanel formPanel = new JPanel(new GridLayout(6, 2, 15, 20));
-        formPanel.setBackground(PANEL_BG_COLOR);
-        
-        addFormField(formPanel, "Subject:", new JComboBox<>(new String[]{"Mathematics", "Science", "English", "History"}));
-        addFormField(formPanel, "Term:", new JComboBox<>(new String[]{"Spring 2025", "Fall 2024"}));
-        addFormField(formPanel, "Grade:", new JTextField("92"));
-        addFormField(formPanel, "Date:", new JTextField("2025-04-23"));
-
-        JLabel optionsLabel = new JLabel("Options:");
-        optionsLabel.setFont(MAIN_FONT);
-        formPanel.add(optionsLabel);
-        
-        JPanel checkPanel = new JPanel(new GridLayout(3, 1, 0, 5));
-        checkPanel.setBackground(PANEL_BG_COLOR);
-        checkPanel.add(createStyledCheckBox("Include in GPA", true));
-        checkPanel.add(createStyledCheckBox("Extra Credit", false));
-        checkPanel.add(createStyledCheckBox("Late Submission", false));
-        formPanel.add(checkPanel);
-
-        gradeInputPanel.add(formPanel, BorderLayout.NORTH);
-
-        // 하단 버튼 영역
-        JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
-        btnPanel.setBackground(PANEL_BG_COLOR);
-        btnPanel.setBorder(new EmptyBorder(20, 0, 0, 0));
-        btnPanel.add(createStyledButton("Save Grade"));
-        btnPanel.add(createStyledButton("Clear"));
-        gradeInputPanel.add(btnPanel, BorderLayout.SOUTH);
-
-        tabbedPane.addTab("  Grade Input  ", gradeInputPanel);
-
-        // ------------------------------------------
-        // 2-2. 성적 추이 그래프 탭 (Grade Trends)
-        // ------------------------------------------
-        JPanel trendPanel = new JPanel(new BorderLayout(15, 15));
-        trendPanel.setBackground(PANEL_BG_COLOR);
-        trendPanel.setBorder(new EmptyBorder(20, 20, 20, 20));
-
-        // 상단: 차트 영역 (JFreeChart 연동)
-        JPanel chartPlaceholder = new JPanel(new BorderLayout());
-        chartPlaceholder.setBackground(PANEL_BG_COLOR);
-        chartPlaceholder.setBorder(createCustomTitledBorder("Grade Trends (All Subjects)"));
-        chartPlaceholder.setPreferredSize(new Dimension(0, 300));
-
-        // JFreeChart 데이터셋 생성
-        DefaultCategoryDataset dataset = new DefaultCategoryDataset();
-        dataset.addValue(86, "Mathematics", "Fall 2024");
-        dataset.addValue(78, "History", "Spring 2025");
-        dataset.addValue(85, "English", "Spring 2025");
-        dataset.addValue(88, "Science", "Spring 2025");
-        dataset.addValue(92, "Mathematics", "Spring 2025");
-
-        // JFreeChart 객체 생성
-        JFreeChart lineChart = ChartFactory.createLineChart(
-                "Grades for Emma Johnson", // 차트 제목
-                "Term",                    // X축 라벨
-                "Grade",                   // Y축 라벨
-                dataset                    // 데이터셋
-        );
-        lineChart.setBackgroundPaint(Color.WHITE);
-
-        // ChartPanel 생성 및 추가
-        ChartPanel chartPanel = new ChartPanel(lineChart);
-        chartPanel.setBackground(Color.WHITE);
-        chartPlaceholder.add(chartPanel, BorderLayout.CENTER);
-
-        trendPanel.add(chartPlaceholder, BorderLayout.NORTH);
-
-        // 하단: 성적 기록 테이블 (Grades for Emma Johnson)
-        String[] columns = {"Date", "Subject", "Grade", "Term", "Notes"};
-        Object[][] data = {
-                {"2025-04-23", "Mathematics", 92, "Spring 2025", "-"},
-                {"2025-04-20", "Science", 88, "Spring 2025", "-"},
-                {"2025-04-18", "English", 85, "Spring 2025", "-"},
-                {"2025-04-15", "History", 78, "Spring 2025", "-"},
-                {"2024-12-10", "Mathematics", 86, "Fall 2024", "-"}
         };
-        javax.swing.table.DefaultTableModel tableModel = new javax.swing.table.DefaultTableModel(data, columns);
-        JTable table = new JTable(tableModel);
-        table.setFont(MAIN_FONT);
-        table.setRowHeight(25);
-        table.getTableHeader().setFont(new Font("SansSerif", Font.BOLD, 14));
-        
-        JScrollPane tableScrollPane = new JScrollPane(table);
-        tableScrollPane.setBorder(BorderFactory.createLineBorder(new Color(220, 220, 220)));
-        trendPanel.add(tableScrollPane, BorderLayout.CENTER);
+        header.setOpaque(false);
+        header.setBorder(new EmptyBorder(14, 24, 14, 24));
 
-        tabbedPane.addTab("  Grade Trends  ", trendPanel);
+        JPanel titleBox = Theme.panel(new GridLayout(2, 1, 0, 2));
+        JLabel title = new JLabel("Edu Flat");
+        title.setFont(new Font("SansSerif", Font.BOLD, 22));
+        title.setForeground(Color.WHITE);
+        JLabel sub = new JLabel("Student Grade Management System");
+        sub.setFont(Theme.FONT_SMALL);
+        sub.setForeground(new Color(215, 220, 245));
+        titleBox.add(title);
+        titleBox.add(sub);
+        header.add(titleBox, BorderLayout.WEST);
 
-        // ------------------------------------------
-        // 2-3. 취약점 분석 탭 (Analysis)
-        // ------------------------------------------
-        JPanel analysisPanel = new JPanel(new GridLayout(2, 1, 20, 20));
-        analysisPanel.setBackground(PANEL_BG_COLOR);
-        analysisPanel.setBorder(new EmptyBorder(25, 30, 25, 30));
-
-        // 취약점 리포트 영역
-        JPanel reportPanel = new JPanel(new GridLayout(3, 1, 0, 10));
-        reportPanel.setBackground(PANEL_BG_COLOR);
-        reportPanel.setBorder(BorderFactory.createCompoundBorder(
-                createCustomTitledBorder("Vulnerability Analysis Report"),
-                new EmptyBorder(10, 15, 10, 15)
-        ));
-        
-        JLabel lblStudent = new JLabel("Student: Emma Johnson (S001)");
-        lblStudent.setFont(MAIN_FONT);
-        reportPanel.add(lblStudent);
-        reportPanel.add(new JLabel("<html><font color='#D32F2F' size='4'><b>Vulnerable Subject: Mathematics</b></font></html>"));
-        reportPanel.add(new JLabel("<html><font color='#D32F2F' size='4'><b>Vulnerable Type: Geometry (Unit 4)</b></font></html>"));
-        analysisPanel.add(reportPanel);
-
-        // 목표 진행률 영역
-        JPanel goalPanel = new JPanel(new BorderLayout(10, 15));
-        goalPanel.setBackground(PANEL_BG_COLOR);
-        goalPanel.setBorder(BorderFactory.createCompoundBorder(
-                createCustomTitledBorder("Data-Driven Goal Management"),
-                new EmptyBorder(15, 15, 15, 15)
-        ));
-        
-        JLabel lblGoal = new JLabel("Goal: Complete 5 Math Wrong Answer Notes");
-        lblGoal.setFont(MAIN_FONT);
-        goalPanel.add(lblGoal, BorderLayout.NORTH);
-
-        JProgressBar progressBar = new JProgressBar(0, 100);
-        progressBar.setValue(100); // 100% 달성 시뮬레이션
-        progressBar.setStringPainted(true);
-        progressBar.setFont(new Font("SansSerif", Font.BOLD, 14));
-        progressBar.setForeground(new Color(67, 160, 71)); // 차분한 녹색
-        progressBar.setPreferredSize(new Dimension(0, 30));
-        goalPanel.add(progressBar, BorderLayout.CENTER);
-
-        JLabel eventLabel = new JLabel("🎉 [EVENT] Goal 100% Achieved! Congratulations!", SwingConstants.CENTER);
-        eventLabel.setFont(new Font("SansSerif", Font.BOLD, 15));
-        eventLabel.setForeground(new Color(25, 118, 210)); // 파란색 강조
-        goalPanel.add(eventLabel, BorderLayout.SOUTH);
-
-        analysisPanel.add(goalPanel);
-
-        tabbedPane.addTab("  Analysis  ", analysisPanel);
-        
-        // 최종 조립
-        splitPane.setLeftComponent(studentListPanel);
-        splitPane.setRightComponent(tabbedPane);
-        add(splitPane);
+        JLabel role = new JLabel("Teacher Dashboard", SwingConstants.RIGHT);
+        role.setFont(Theme.FONT_BOLD);
+        role.setForeground(Color.WHITE);
+        header.add(role, BorderLayout.EAST);
+        return header;
     }
 
-    // --------------------------------------------------------
-    // UI 생성을 돕는 유틸리티 메서드들
-    // --------------------------------------------------------
-    
-    private void addFormField(JPanel parent, String labelText, JComponent inputComponent) {
-        JLabel label = new JLabel(labelText);
-        label.setFont(MAIN_FONT);
-        parent.add(label);
-        
-        if (inputComponent instanceof JTextField || inputComponent instanceof JComboBox) {
-            inputComponent.setFont(MAIN_FONT);
-            inputComponent.setPreferredSize(new Dimension(0, 35));
+    private JComponent buildStatusBar() {
+        JPanel bar = new JPanel(new BorderLayout());
+        bar.setBackground(Color.WHITE);
+        bar.setBorder(BorderFactory.createCompoundBorder(
+                new MatteBorder(1, 0, 0, 0, Theme.BORDER), new EmptyBorder(6, 16, 6, 16)));
+        statusLabel = new JLabel(" ");
+        statusLabel.setFont(Theme.FONT_SMALL);
+        statusLabel.setForeground(Theme.TEXT_SUB);
+        bar.add(statusLabel, BorderLayout.WEST);
+        return bar;
+    }
+
+    private void updateStatusBar() {
+        statusLabel.setText("Total Students: " + studentManager.getStudents().size()
+                + "   |   Selected: " + (currentStudent == null ? "-" : currentStudent.getName()));
+    }
+
+    // =========================================================
+    // 좌측 학생 목록
+    // =========================================================
+    private JComponent buildStudentPanel() {
+        JPanel wrapper = new JPanel(new BorderLayout());
+        wrapper.setBackground(Theme.BG);
+        wrapper.setBorder(new EmptyBorder(16, 16, 16, 8));
+
+        Theme.CardPanel card = new Theme.CardPanel(new BorderLayout(0, 12));
+
+        JPanel top = Theme.panel(new BorderLayout(0, 10));
+        studentCountLabel = Theme.sectionTitle("Students");
+        searchField = createSearchField();
+        top.add(studentCountLabel, BorderLayout.NORTH);
+        top.add(searchField, BorderLayout.CENTER);
+        card.add(top, BorderLayout.NORTH);
+
+        listModel = new DefaultListModel<>();
+        studentList = new JList<>(listModel);
+        studentList.setCellRenderer(new StudentCell());
+        studentList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        studentList.setFixedCellHeight(56);
+        studentList.addListSelectionListener(e -> {
+            if (e.getValueIsAdjusting() || refreshingList) return;
+            Student s = studentList.getSelectedValue();
+            if (s != null) loadStudent(s);
+        });
+        card.add(Theme.scroll(studentList), BorderLayout.CENTER);
+
+        JPanel btns = Theme.panel(new GridLayout(1, 2, 10, 0));
+        JButton btnAdd = Theme.button("+ Add", Theme.PRIMARY);
+        JButton btnDel = Theme.button("Delete", Theme.DANGER);
+        btnAdd.addActionListener(e -> onAddStudent());
+        btnDel.addActionListener(e -> onDeleteStudent());
+        btns.add(btnAdd);
+        btns.add(btnDel);
+        card.add(btns, BorderLayout.SOUTH);
+
+        wrapper.add(card, BorderLayout.CENTER);
+        return wrapper;
+    }
+
+    private JTextField createSearchField() {
+        final JTextField tf = new JTextField() {
+            @Override
+            protected void paintComponent(Graphics g) {
+                super.paintComponent(g);
+                if (getText().isEmpty() && !isFocusOwner()) {
+                    Graphics2D g2 = (Graphics2D) g.create();
+                    g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                    g2.setColor(new Color(160, 166, 175));
+                    g2.setFont(getFont());
+                    Insets in = getInsets();
+                    FontMetrics fm = g2.getFontMetrics();
+                    g2.drawString("Search by name or ID...", in.left,
+                            (getHeight() - fm.getHeight()) / 2 + fm.getAscent());
+                    g2.dispose();
+                }
+            }
+        };
+        Theme.style(tf);
+        tf.addFocusListener(new FocusAdapter() {
+            @Override
+            public void focusGained(FocusEvent e) { tf.repaint(); }
+
+            @Override
+            public void focusLost(FocusEvent e) { tf.repaint(); }
+        });
+        tf.getDocument().addDocumentListener(new DocAdapter(this::refreshStudentList));
+        return tf;
+    }
+
+    private void onAddStudent() {
+        String name = JOptionPane.showInputDialog(this, "Enter new student name:", "Add Student", JOptionPane.PLAIN_MESSAGE);
+        if (name == null) return;
+        if (!studentManager.addStudent(name)) {
+            warn("학생 이름을 입력해주세요.");
+            return;
         }
-        parent.add(inputComponent);
+        List<Student> all = studentManager.getStudents();
+        Student added = all.get(all.size() - 1);
+        searchField.setText("");
+        refreshStudentList();
+        studentList.setSelectedValue(added, true); // 선택 이벤트로 모든 탭이 갱신됨
+        loadScoreTable();
     }
 
-    private JButton createStyledButton(String text) {
-        JButton button = new JButton(text);
-        button.setFont(MAIN_FONT);
-        button.setFocusPainted(false);
-        button.setCursor(new Cursor(Cursor.HAND_CURSOR));
-        button.setPreferredSize(new Dimension(120, 35));
-        return button;
+    private void onDeleteStudent() {
+        Student s = studentList.getSelectedValue();
+        if (s == null) {
+            warn("삭제할 학생을 목록에서 먼저 선택해주세요.");
+            return;
+        }
+        int confirm = JOptionPane.showConfirmDialog(this,
+                "'" + s.getName() + "' 학생을 정말 삭제하시겠습니까?\n(성적/오답/목표 기록도 함께 삭제됩니다)",
+                "Delete Student", JOptionPane.YES_NO_OPTION);
+        if (confirm == JOptionPane.YES_OPTION) {
+            studentManager.removeStudent(s.getStudentId());
+            currentStudent = null;
+            refreshStudentList();
+            loadScoreTable();
+        }
     }
 
-    private JCheckBox createStyledCheckBox(String text, boolean selected) {
-        JCheckBox checkBox = new JCheckBox(text, selected);
-        checkBox.setBackground(PANEL_BG_COLOR);
-        checkBox.setFont(MAIN_FONT);
-        return checkBox;
+    // =========================================================
+    // 우측: 학생 요약 + 탭
+    // =========================================================
+    private JComponent buildTabs() {
+        JPanel wrapper = new JPanel(new BorderLayout(0, 12));
+        wrapper.setBackground(Theme.BG);
+        wrapper.setBorder(new EmptyBorder(16, 8, 16, 16));
+
+        wrapper.add(buildSummaryCard(), BorderLayout.NORTH);
+
+        JTabbedPane tabs = new JTabbedPane();
+        tabs.setFont(Theme.FONT_BOLD);
+        tabs.addTab("  Profile  ", buildProfileTab());
+        tabs.addTab("  Grade Input  ", buildGradeInputTab());
+        tabs.addTab("  Grade Trends  ", buildTrendsTab());
+        tabs.addTab("  Wrong Answers  ", buildWrongAnswerTab());
+        tabs.addTab("  Analysis  ", buildAnalysisTab());
+        wrapper.add(tabs, BorderLayout.CENTER);
+        return wrapper;
     }
 
-    private TitledBorder createCustomTitledBorder(String title) {
-        TitledBorder border = BorderFactory.createTitledBorder(
-                BorderFactory.createLineBorder(new Color(200, 200, 200)), 
-                title
-        );
-        border.setTitleFont(TITLE_FONT);
-        border.setTitleColor(new Color(50, 50, 50));
-        return border;
+    private JComponent buildSummaryCard() {
+        Theme.CardPanel card = new Theme.CardPanel(new BorderLayout(16, 0));
+        card.setBorder(new EmptyBorder(12, 18, 12, 18));
+
+        summaryAvatar = new Avatar(52);
+        summaryName = new JLabel(" ");
+        summaryName.setFont(new Font("SansSerif", Font.BOLD, 18));
+        summaryName.setForeground(Theme.TEXT);
+        summaryDetail = new JLabel(" ");
+        summaryDetail.setFont(Theme.FONT);
+        summaryDetail.setForeground(Theme.TEXT_SUB);
+
+        JPanel text = Theme.panel(new GridLayout(2, 1, 0, 2));
+        text.add(summaryName);
+        text.add(summaryDetail);
+
+        card.add(summaryAvatar, BorderLayout.WEST);
+        card.add(text, BorderLayout.CENTER);
+        return card;
+    }
+
+    // ---------------------------------------------------------
+    // Profile (UC1: 학생 통합 정보 관리)
+    // ---------------------------------------------------------
+    private JComponent buildProfileTab() {
+        JPanel page = Theme.page(new BorderLayout(0, 16));
+
+        lblAvg = new JLabel("-");
+        lblRank = new JLabel("-");
+        lblWeak = new JLabel("-");
+        lblUnresolved = new JLabel("-");
+        JPanel stats = Theme.panel(new GridLayout(1, 4, 16, 0));
+        stats.add(Theme.statCard("Average Score", lblAvg, Theme.PRIMARY));
+        stats.add(Theme.statCard("Latest Exam Rank", lblRank, Theme.SUCCESS));
+        stats.add(Theme.statCard("Weakest Subject", lblWeak, Theme.WARNING));
+        stats.add(Theme.statCard("Unresolved Wrong Answers", lblUnresolved, Theme.DANGER));
+        page.add(stats, BorderLayout.NORTH);
+
+        Theme.CardPanel card = new Theme.CardPanel(new BorderLayout(0, 16));
+        card.add(Theme.sectionTitle("Student Profile"), BorderLayout.NORTH);
+
+        tfStudentId = new JTextField();
+        tfStudentId.setEditable(false);
+        tfName = new JTextField();
+        tfName.setEditable(false);
+        tfPersonalInfo = new JTextField();
+        cbAttendance = new JComboBox<>(ATTENDANCE);
+        chkAssignment = new JCheckBox("Submitted");
+
+        JPanel fields = Theme.panel(new GridBagLayout());
+        addRow(fields, 0, "Student ID", tfStudentId);
+        addRow(fields, 1, "Name", tfName);
+        addRow(fields, 2, "Personal Info", tfPersonalInfo);
+        addRow(fields, 3, "Attendance", cbAttendance);
+        addRow(fields, 4, "Assignment", chkAssignment);
+
+        JPanel center = Theme.panel(new BorderLayout());
+        center.add(fields, BorderLayout.NORTH);
+        card.add(center, BorderLayout.CENTER);
+
+        JPanel btnRow = Theme.panel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        JButton btnUpdate = Theme.button("Save Profile", Theme.PRIMARY);
+        btnUpdate.addActionListener(e -> onUpdateProfile());
+        btnRow.add(btnUpdate);
+        card.add(btnRow, BorderLayout.SOUTH);
+
+        page.add(card, BorderLayout.CENTER);
+        return page;
+    }
+
+    private void onUpdateProfile() {
+        if (currentStudent == null) {
+            warn("먼저 학생을 선택해주세요.");
+            return;
+        }
+        Object personalInfo = tfPersonalInfo.getText();
+        boolean present = "Present".equals(cbAttendance.getSelectedItem());
+        boolean ok = studentManager.updateStudentProfile(
+                currentStudent.getStudentId(), personalInfo, present, chkAssignment.isSelected());
+        if (!ok) {
+            warn("필수 정보(인적사항)가 누락되었습니다. 인적사항을 입력해주세요.");
+            return;
+        }
+        refreshProfile(); // 통합된 최신 프로필 화면 표시
+        JOptionPane.showMessageDialog(this, "Profile updated successfully.", "Save Profile", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    // ---------------------------------------------------------
+    // Grade Input (UC2: 성적 입력 및 자동 통계)
+    // ---------------------------------------------------------
+    private JComponent buildGradeInputTab() {
+        JPanel page = Theme.page(new BorderLayout(0, 12));
+
+        // 1. 시험 생성
+        Theme.CardPanel examCard = new Theme.CardPanel(new BorderLayout(0, 8));
+        examCard.add(Theme.sectionTitle("1. Create Exam"), BorderLayout.NORTH);
+        tfExamName = new JTextField();
+        tfExamDate = new JTextField(LocalDate.now().toString());
+        Theme.style(tfExamName);
+        Theme.style(tfExamDate);
+        tfExamName.setPreferredSize(new Dimension(220, 36));
+        tfExamDate.setPreferredSize(new Dimension(130, 36));
+        JButton btnCreate = Theme.button("Create Exam", Theme.PRIMARY);
+        btnCreate.addActionListener(e -> onCreateExam());
+        JPanel examRow = Theme.panel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        examRow.add(smallLabel("Exam name"));
+        examRow.add(tfExamName);
+        examRow.add(smallLabel("Date (yyyy-MM-dd)"));
+        examRow.add(tfExamDate);
+        examRow.add(btnCreate);
+        examCard.add(examRow, BorderLayout.CENTER);
+        page.add(examCard, BorderLayout.NORTH);
+
+        // 2. 점수 입력 표 (학생 x 과목)
+        Theme.CardPanel scoreCard = new Theme.CardPanel(new BorderLayout(0, 8));
+        JPanel head = Theme.panel(new BorderLayout());
+        head.add(Theme.sectionTitle("2. Enter Scores (0 - 100)"), BorderLayout.WEST);
+
+        cbExam = new JComboBox<>();
+        cbExam.setFont(Theme.FONT);
+        cbExam.addActionListener(e -> {
+            if (!updatingExam) loadScoreTable();
+        });
+        JButton btnReset = Theme.button("Reset", Theme.SECONDARY);
+        JButton btnSave = Theme.button("Save Grades", Theme.PRIMARY);
+        btnReset.addActionListener(e -> loadScoreTable());
+        btnSave.addActionListener(e -> onSaveGrades());
+        JPanel headRight = Theme.panel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        headRight.add(smallLabel("Exam"));
+        headRight.add(cbExam);
+        headRight.add(btnReset);
+        headRight.add(btnSave);
+        head.add(headRight, BorderLayout.EAST);
+        scoreCard.add(head, BorderLayout.NORTH);
+
+        String[] cols = new String[2 + SUBJECTS.length];
+        cols[0] = "ID";
+        cols[1] = "Name";
+        System.arraycopy(SUBJECTS, 0, cols, 2, SUBJECTS.length);
+        scoreModel = new DefaultTableModel(cols, 0) {
+            @Override
+            public boolean isCellEditable(int row, int column) { return column >= 2; }
+        };
+        scoreTable = new JTable(scoreModel);
+        Theme.styleTable(scoreTable);
+        scoreTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
+        scoreTable.setSurrendersFocusOnKeystroke(true);
+        for (int i = 2; i < cols.length; i++) {
+            scoreTable.getColumnModel().getColumn(i).setCellRenderer(centerRenderer());
+        }
+        scoreTable.getColumnModel().getColumn(0).setPreferredWidth(60);
+        scoreTable.getColumnModel().getColumn(1).setPreferredWidth(160);
+        scoreCard.add(Theme.scroll(scoreTable), BorderLayout.CENTER);
+
+        // 3. 통계 표
+        Theme.CardPanel statCard = new Theme.CardPanel(new BorderLayout(0, 8));
+        statCard.add(Theme.sectionTitle("3. Statistics (Total / Average / Rank)"), BorderLayout.NORTH);
+        statsModel = new DefaultTableModel(new String[]{"Rank", "Student", "Total", "Average"}, 0) {
+            @Override
+            public boolean isCellEditable(int row, int column) { return false; }
+        };
+        JTable statsTable = new JTable(statsModel);
+        Theme.styleTable(statsTable);
+        statsTable.setDefaultRenderer(Object.class, centerRenderer());
+        statsTable.setDefaultRenderer(Number.class, centerRenderer());
+        statCard.add(Theme.scroll(statsTable), BorderLayout.CENTER);
+
+        JPanel center = Theme.panel(new GridLayout(2, 1, 0, 12));
+        center.add(scoreCard);
+        center.add(statCard);
+        page.add(center, BorderLayout.CENTER);
+
+        reloadExamCombo(null);
+        return page;
+    }
+
+    private void reloadExamCombo(String select) {
+        updatingExam = true;
+        cbExam.removeAllItems();
+        for (String id : gradeManager.getExamIds()) cbExam.addItem(id);
+        if (select != null) cbExam.setSelectedItem(select);
+        else if (cbExam.getItemCount() > 0) cbExam.setSelectedIndex(cbExam.getItemCount() - 1);
+        updatingExam = false;
+        loadScoreTable();
+    }
+
+    private void onCreateExam() {
+        String name = tfExamName.getText().trim();
+        String date = tfExamDate.getText().trim();
+        if (name.isEmpty()) {
+            warn("시험 이름을 입력해주세요.");
+            return;
+        }
+        try {
+            LocalDate.parse(date);
+        } catch (DateTimeParseException ex) {
+            warn("날짜 형식이 올바르지 않습니다. (예: 2025-04-23)");
+            return;
+        }
+        String id = gradeManager.createExam(name, date);
+        if (id == null) {
+            warn("이미 존재하는 시험 이름입니다.");
+            return;
+        }
+        tfExamName.setText("");
+        reloadExamCombo(id);
+        JOptionPane.showMessageDialog(this, "Exam created. Enter the scores and press 'Save Grades'.",
+                "Create Exam", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    /** 선택된 시험의 저장된 점수와 통계를 표에 불러온다 */
+    private void loadScoreTable() {
+        if (scoreTable.isEditing()) scoreTable.getCellEditor().cancelCellEditing();
+        scoreModel.setRowCount(0);
+        String examId = (String) cbExam.getSelectedItem();
+
+        Map<String, Statistics> stats = new LinkedHashMap<>();
+        for (Student s : studentManager.getStudents()) {
+            Object[] row = new Object[2 + SUBJECTS.length];
+            row[0] = s.getStudentId();
+            row[1] = s.getName();
+            for (int i = 0; i < SUBJECTS.length; i++) row[2 + i] = "";
+            if (examId != null) {
+                List<Grade> saved = gradeManager.getExamGrades(examId, s.getStudentId());
+                for (Grade g : saved) {
+                    for (int i = 0; i < SUBJECTS.length; i++) {
+                        if (SUBJECTS[i].equals(g.getSubject())) row[2 + i] = String.valueOf(g.getScore());
+                    }
+                }
+                if (!saved.isEmpty()) stats.put(s.getStudentId(), gradeManager.getStatistics(examId, s.getStudentId()));
+            }
+            scoreModel.addRow(row);
+        }
+        showStats(stats);
+    }
+
+    private void onSaveGrades() {
+        String examId = (String) cbExam.getSelectedItem();
+        if (examId == null) {
+            warn("먼저 시험을 생성해주세요.");
+            return;
+        }
+        if (scoreTable.isEditing()) scoreTable.getCellEditor().stopCellEditing();
+
+        Map<String, List<Grade>> scores = new LinkedHashMap<>();
+        for (int r = 0; r < scoreModel.getRowCount(); r++) {
+            String sid = String.valueOf(scoreModel.getValueAt(r, 0));
+            String name = String.valueOf(scoreModel.getValueAt(r, 1));
+            List<Grade> list = new ArrayList<>();
+            for (int c = 0; c < SUBJECTS.length; c++) {
+                Object v = scoreModel.getValueAt(r, 2 + c);
+                String text = (v == null) ? "" : v.toString().trim();
+                if (text.isEmpty()) continue; // 비어 있으면 해당 과목은 응시하지 않은 것으로 처리
+
+                int score;
+                try {
+                    score = Integer.parseInt(text);
+                } catch (NumberFormatException ex) {
+                    warnInvalidScore(name, SUBJECTS[c], text);
+                    return;
+                }
+                if (!GradeManager.isValidScore(score)) { // 유효하지 않은 점수는 저장 차단
+                    warnInvalidScore(name, SUBJECTS[c], text);
+                    return;
+                }
+                list.add(new Grade(SUBJECTS[c], score));
+            }
+            scores.put(sid, list);
+        }
+
+        Map<String, Statistics> result = gradeManager.saveGrades(examId, scores);
+        if (result == null) {
+            warn("저장에 실패했습니다.");
+            return;
+        }
+        showStats(result);
+        refreshTrends();
+        refreshStats();
+        JOptionPane.showMessageDialog(this, "Grades saved. Total / Average / Rank have been calculated.",
+                "Save Grades", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    private void warnInvalidScore(String student, String subject, String text) {
+        warn(student + " / " + subject + ": '" + text + "' 은(는) 올바른 점수가 아닙니다.\n0~100 사이의 정수를 입력해주세요.");
+    }
+
+    /** 통계 표 갱신 (등수 순) */
+    private void showStats(Map<String, Statistics> stats) {
+        List<Map.Entry<String, Statistics>> entries = new ArrayList<>(stats.entrySet());
+        entries.sort((a, b) -> Integer.compare(a.getValue().getRank(), b.getValue().getRank()));
+        statsModel.setRowCount(0);
+        for (Map.Entry<String, Statistics> e : entries) {
+            Student s = studentManager.findStudent(e.getKey());
+            Statistics st = e.getValue();
+            statsModel.addRow(new Object[]{
+                    st.getRank(),
+                    s == null ? e.getKey() : s.getName(),
+                    st.getTotalScore(),
+                    String.format("%.1f", st.getAverage())
+            });
+        }
+    }
+
+    // ---------------------------------------------------------
+    // Grade Trends (UC3: 성적 데이터 시각화)
+    // ---------------------------------------------------------
+    private JComponent buildTrendsTab() {
+        JPanel page = Theme.page(new BorderLayout(0, 16));
+
+        Theme.CardPanel chartCard = new Theme.CardPanel(new BorderLayout(0, 10));
+        JPanel bar = Theme.panel(new BorderLayout());
+        bar.add(Theme.sectionTitle("Grade Trends"), BorderLayout.WEST);
+
+        JPanel filter = Theme.panel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        cbTrendSubject = new JComboBox<>(withAllSubjects());
+        cbTrendSubject.setFont(Theme.FONT);
+        cbTrendSubject.addActionListener(e -> refreshTrends());
+        filter.add(smallLabel("Subject"));
+        filter.add(cbTrendSubject);
+        bar.add(filter, BorderLayout.EAST);
+        chartCard.add(bar, BorderLayout.NORTH);
+
+        trendChartPanel = createChartPanel(290);
+        chartCard.add(trendChartPanel, BorderLayout.CENTER);
+        page.add(chartCard, BorderLayout.NORTH);
+
+        Theme.CardPanel tableCard = new Theme.CardPanel(new BorderLayout(0, 10));
+        tableCard.add(Theme.sectionTitle("Grade History"), BorderLayout.NORTH);
+
+        gradeTableModel = new DefaultTableModel(
+                new String[]{"Date", "Exam", "Subject", "Grade", "Change", "Term"}, 0) {
+            @Override
+            public boolean isCellEditable(int row, int column) { return false; }
+        };
+        JTable table = new JTable(gradeTableModel);
+        Theme.styleTable(table);
+        table.getColumnModel().getColumn(4).setCellRenderer(new Theme.StripedRenderer() {
+            @Override
+            protected void decorate(Object value, boolean selected) {
+                String s = String.valueOf(value);
+                setHorizontalAlignment(CENTER);
+                setFont(Theme.FONT_BOLD);
+                if (s.startsWith("\u25B2")) setForeground(Theme.SUCCESS);
+                else if (s.startsWith("\u25BC")) setForeground(Theme.DANGER);
+                else setForeground(Theme.TEXT_SUB);
+            }
+        });
+        tableCard.add(Theme.scroll(table), BorderLayout.CENTER);
+        page.add(tableCard, BorderLayout.CENTER);
+        return page;
+    }
+
+    // ---------------------------------------------------------
+    // Wrong Answers (UC4: 오답 데이터 입력)
+    // ---------------------------------------------------------
+    private JComponent buildWrongAnswerTab() {
+        JPanel page = Theme.page(new BorderLayout());
+        Theme.CardPanel card = new Theme.CardPanel(new BorderLayout(0, 12));
+
+        JPanel top = Theme.panel(new BorderLayout(0, 10));
+        top.add(Theme.sectionTitle("Wrong Answer Notes"), BorderLayout.NORTH);
+
+        cbWaStatus = new JComboBox<>(new String[]{STATUS_ALL, STATUS_OPEN, STATUS_DONE});
+        cbWaSubject = new JComboBox<>(withAllSubjects());
+        cbWaStatus.setFont(Theme.FONT);
+        cbWaSubject.setFont(Theme.FONT);
+        cbWaStatus.addActionListener(e -> refreshWrongAnswers());
+        cbWaSubject.addActionListener(e -> refreshWrongAnswers());
+
+        JPanel filters = Theme.panel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        filters.add(smallLabel("Status"));
+        filters.add(cbWaStatus);
+        filters.add(smallLabel("Subject"));
+        filters.add(cbWaSubject);
+
+        waSummaryLabel = new JLabel("", SwingConstants.RIGHT);
+        waSummaryLabel.setFont(Theme.FONT_BOLD);
+        waSummaryLabel.setForeground(Theme.TEXT_SUB);
+
+        JPanel filterRow = Theme.panel(new BorderLayout());
+        filterRow.add(filters, BorderLayout.WEST);
+        filterRow.add(waSummaryLabel, BorderLayout.EAST);
+        top.add(filterRow, BorderLayout.CENTER);
+        card.add(top, BorderLayout.NORTH);
+
+        waModel = new DefaultTableModel(new String[]{"Date", "ID", "Subject", "Unit", "Question", "Status"}, 0) {
+            @Override
+            public boolean isCellEditable(int row, int column) { return false; }
+        };
+        waTable = new JTable(waModel);
+        Theme.styleTable(waTable);
+        waTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        int[] widths = {90, 60, 100, 150, 300, 90};
+        for (int i = 0; i < widths.length; i++) {
+            waTable.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
+        }
+        waTable.getColumnModel().getColumn(5).setCellRenderer(new Theme.StripedRenderer() {
+            @Override
+            protected void decorate(Object value, boolean selected) {
+                setHorizontalAlignment(CENTER);
+                setFont(Theme.FONT_BOLD);
+                setForeground(STATUS_DONE.equals(String.valueOf(value)) ? Theme.SUCCESS : Theme.DANGER);
+            }
+        });
+        waTable.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() == 2) onToggleResolved();
+            }
+        });
+        card.add(Theme.scroll(waTable), BorderLayout.CENTER);
+
+        JPanel btnRow = Theme.panel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
+        JButton btnBank = Theme.button("+ Bank Question", Theme.SECONDARY);
+        JButton btnAdd = Theme.button("+ Add Wrong", Theme.PRIMARY);
+        JButton btnToggle = Theme.button("Toggle Resolved", Theme.SUCCESS);
+        JButton btnDelete = Theme.button("Delete", Theme.DANGER);
+        btnBank.addActionListener(e -> onAddBankQuestion());
+        btnAdd.addActionListener(e -> onAddWrongAnswer());
+        btnToggle.addActionListener(e -> onToggleResolved());
+        btnDelete.addActionListener(e -> onDeleteWrongAnswer());
+        btnRow.add(btnBank);
+        btnRow.add(btnAdd);
+        btnRow.add(btnToggle);
+        btnRow.add(btnDelete);
+        card.add(btnRow, BorderLayout.SOUTH);
+
+        page.add(card, BorderLayout.CENTER);
+        return page;
+    }
+
+    /** 문제 은행에 새 문제 등록 */
+    private void onAddBankQuestion() {
+        JComboBox<String> subject = new JComboBox<>(SUBJECTS);
+        JTextField unit = new JTextField();
+        JTextField content = new JTextField();
+
+        JPanel p = new JPanel(new GridBagLayout());
+        addRow(p, 0, "Subject", subject);
+        addRow(p, 1, "Unit", unit);
+        addRow(p, 2, "Question", content);
+        content.setPreferredSize(new Dimension(360, 36));
+
+        int res = JOptionPane.showConfirmDialog(this, p, "Add Question to Bank",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+        if (res != JOptionPane.OK_OPTION) return;
+
+        Question q = analysisManager.addBankQuestion((String) subject.getSelectedItem(), unit.getText(), content.getText());
+        if (q == null) {
+            warn("단원과 문제 내용을 입력해주세요.");
+            return;
+        }
+        JOptionPane.showMessageDialog(this, "Added to the question bank as " + q.getQuestionId() + ".",
+                "Question Bank", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    /** 문제 은행에서 문제를 골라 학생의 오답으로 등록 */
+    private void onAddWrongAnswer() {
+        if (currentStudent == null) {
+            warn("먼저 학생을 선택해주세요.");
+            return;
+        }
+        final JComboBox<String> subjectBox = new JComboBox<>(SUBJECTS);
+        final JComboBox<Question> qBox = new JComboBox<>();
+        JTextField date = new JTextField(LocalDate.now().toString());
+
+        Runnable reload = () -> {
+            qBox.removeAllItems();
+            for (Question q : analysisManager.getQuestionBank((String) subjectBox.getSelectedItem())) qBox.addItem(q);
+        };
+        subjectBox.addActionListener(e -> reload.run());
+        reload.run();
+
+        JPanel p = new JPanel(new GridBagLayout());
+        addRow(p, 0, "Subject", subjectBox);
+        addRow(p, 1, "Question", qBox);
+        addRow(p, 2, "Date", date);
+        qBox.setPreferredSize(new Dimension(520, 36));
+
+        int res = JOptionPane.showConfirmDialog(this, p, "Add Wrong Answer",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+        if (res != JOptionPane.OK_OPTION) return;
+
+        Question selected = (Question) qBox.getSelectedItem();
+        if (selected == null) {
+            warn("선택한 과목의 문제 은행이 비어 있습니다. '+ Bank Question'으로 먼저 문제를 등록해주세요.");
+            return;
+        }
+        try {
+            LocalDate.parse(date.getText().trim());
+        } catch (DateTimeParseException ex) {
+            warn("날짜 형식이 올바르지 않습니다. (예: 2025-04-23)");
+            return;
+        }
+        Question added = analysisManager.addWrongAnswer(currentStudent.getStudentId(),
+                selected.getQuestionId(), date.getText().trim());
+        if (added == null) {
+            warn("이미 이 학생의 오답으로 등록된 문제입니다.");
+            return;
+        }
+        refreshWrongRelated();
+    }
+
+    private void onToggleResolved() {
+        int row = waTable.getSelectedRow();
+        if (row < 0 || row >= visibleWrong.size()) {
+            warn("먼저 목록에서 문제를 선택해주세요.");
+            return;
+        }
+        Question q = visibleWrong.get(row);
+        analysisManager.setResolved(q, !q.isResolved());
+        refreshWrongRelated();
+        if (row < waTable.getRowCount()) waTable.setRowSelectionInterval(row, row);
+    }
+
+    private void onDeleteWrongAnswer() {
+        int row = waTable.getSelectedRow();
+        if (row < 0 || row >= visibleWrong.size()) {
+            warn("삭제할 문제를 먼저 선택해주세요.");
+            return;
+        }
+        int confirm = JOptionPane.showConfirmDialog(this, "선택한 오답을 삭제하시겠습니까?", "Delete", JOptionPane.YES_NO_OPTION);
+        if (confirm == JOptionPane.YES_OPTION) {
+            analysisManager.removeWrongAnswer(visibleWrong.get(row));
+            refreshWrongRelated();
+        }
+    }
+
+    // ---------------------------------------------------------
+    // Analysis (UC4: 취약점 분석 / UC5: 학습 목표 관리)
+    // ---------------------------------------------------------
+    private JComponent buildAnalysisTab() {
+        JPanel page = Theme.page(new BorderLayout(0, 12));
+
+        // 취약점 리포트
+        Theme.CardPanel report = new Theme.CardPanel(new BorderLayout(0, 8));
+        JPanel titleRow = Theme.panel(new BorderLayout());
+        titleRow.add(Theme.sectionTitle("Vulnerability Analysis Report"), BorderLayout.WEST);
+        JButton btnRun = Theme.button("Run Vulnerability Analysis", Theme.DANGER);
+        btnRun.addActionListener(e -> onRunAnalysis());
+        titleRow.add(btnRun, BorderLayout.EAST);
+        report.add(titleRow, BorderLayout.NORTH);
+
+        lblRepSubject = new JLabel();
+        lblRepType = new JLabel();
+        lblRepAdvice = new JLabel();
+        for (JLabel l : new JLabel[]{lblRepSubject, lblRepType, lblRepAdvice}) l.setFont(Theme.FONT);
+        lblRepAdvice.setForeground(Theme.TEXT_SUB);
+        JPanel rows = Theme.panel(new GridLayout(3, 1, 0, 4));
+        rows.add(lblRepSubject);
+        rows.add(lblRepType);
+        rows.add(lblRepAdvice);
+        report.add(rows, BorderLayout.CENTER);
+        page.add(report, BorderLayout.NORTH);
+
+        // 단원별 오답 차트
+        Theme.CardPanel chartCard = new Theme.CardPanel(new BorderLayout());
+        chartCard.setBorder(new EmptyBorder(8, 8, 8, 8));
+        wrongChartPanel = createChartPanel(170);
+        chartCard.add(wrongChartPanel, BorderLayout.CENTER);
+        page.add(chartCard, BorderLayout.CENTER);
+
+        // 학습 목표 관리
+        Theme.CardPanel goal = new Theme.CardPanel(new BorderLayout(0, 8));
+        goal.add(Theme.sectionTitle("Data-Driven Goal Management"), BorderLayout.NORTH);
+
+        lblGoal = new JLabel();
+        lblGoal.setFont(Theme.FONT);
+        btnSetGoal = Theme.button("Set Goal", Theme.PRIMARY);
+        btnSetGoal.addActionListener(e -> onSetGoal());
+        JPanel goalTop = Theme.panel(new BorderLayout(10, 0));
+        goalTop.add(lblGoal, BorderLayout.CENTER);
+        goalTop.add(btnSetGoal, BorderLayout.EAST);
+
+        progressBar = new JProgressBar(0, 100);
+        progressBar.setStringPainted(true);
+        progressBar.setFont(Theme.FONT_BOLD);
+        progressBar.setForeground(Theme.SUCCESS);
+        progressBar.setPreferredSize(new Dimension(0, 26));
+
+        spCompleted = new JSpinner(new SpinnerNumberModel(0, 0, 1, 1));
+        spCompleted.setFont(Theme.FONT);
+        spCompleted.setPreferredSize(new Dimension(80, 32));
+        btnUpdateProgress = Theme.button("Update Progress", Theme.SUCCESS);
+        btnUpdateProgress.addActionListener(e -> onUpdateProgress());
+        eventLabel = new JLabel(" ");
+        eventLabel.setFont(new Font("SansSerif", Font.BOLD, 14));
+
+        JPanel updateRow = Theme.panel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        updateRow.add(boldLabel("Completed tasks"));
+        updateRow.add(spCompleted);
+        updateRow.add(btnUpdateProgress);
+        updateRow.add(eventLabel);
+
+        JPanel goalCenter = Theme.panel(new GridLayout(3, 1, 0, 8));
+        goalCenter.add(goalTop);
+        goalCenter.add(progressBar);
+        goalCenter.add(updateRow);
+        goal.add(goalCenter, BorderLayout.CENTER);
+        page.add(goal, BorderLayout.SOUTH);
+
+        return page;
+    }
+
+    /** '취약점 분석 실행' */
+    private void onRunAnalysis() {
+        if (currentStudent == null) {
+            warn("먼저 학생을 선택해주세요.");
+            return;
+        }
+        String id = currentId();
+        lastReport = analysisManager.analyzeVulnerability(id, analysisManager.getWrongAnswers(id));
+        renderReport(lastReport);
+    }
+
+    private void renderReport(Report r) {
+        String hex = r.getUnresolved() == 0 ? "#43A047" : "#D32F2F"; // 취약점은 붉은색으로 강조
+        lblRepSubject.setText("<html><b>Vulnerable Subject: </b><font color='" + hex + "'><b>"
+                + esc(r.getVulnerableSubject()) + "</b></font></html>");
+        lblRepType.setText("<html><b>Vulnerable Type: </b><font color='" + hex + "'><b>"
+                + esc(r.getVulnerableType()) + "</b></font></html>");
+        lblRepAdvice.setText(r.getRecommendation());
+        Chart chart = analysisManager.generateWrongAnswerChart(r);
+        wrongChartPanel.setChart((JFreeChart) chart.getChartData());
+    }
+
+    /** 분석 결과를 지우고 '분석 실행' 안내 상태로 되돌림 */
+    private void resetAnalysis() {
+        lastReport = null;
+        lblRepSubject.setText("<html><b>Vulnerable Subject: </b>-</html>");
+        lblRepType.setText("<html><b>Vulnerable Type: </b>-</html>");
+        lblRepAdvice.setText("Click 'Run Vulnerability Analysis' to analyze the wrong answers.");
+        Chart chart = analysisManager.generateWrongAnswerChart(null);
+        wrongChartPanel.setChart((JFreeChart) chart.getChartData());
+    }
+
+    /** '학습 목표 설정': 시스템이 목표를 추천하고 교사가 확정 */
+    private void onSetGoal() {
+        if (currentStudent == null) {
+            warn("먼저 학생을 선택해주세요.");
+            return;
+        }
+        if (lastReport == null) onRunAnalysis();
+        Goal rec = analysisManager.recommendGoal(lastReport);
+
+        JTextField name = new JTextField(rec.getGoalName());
+        JSpinner target = new JSpinner(new SpinnerNumberModel(rec.getTargetTasks(), 1, 100, 1));
+        JTextField due = new JTextField(rec.getDeadline());
+
+        JPanel p = new JPanel(new GridBagLayout());
+        addRow(p, 0, "Goal", name);
+        addRow(p, 1, "Target tasks", target);
+        addRow(p, 2, "Deadline", due);
+        name.setPreferredSize(new Dimension(380, 36));
+
+        JLabel hint = new JLabel("Recommended from the vulnerability analysis. Edit it if needed, then confirm.");
+        hint.setFont(Theme.FONT_SMALL);
+        hint.setForeground(Theme.TEXT_SUB);
+
+        int res = JOptionPane.showConfirmDialog(this, new Object[]{hint, p}, "Set Learning Goal",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+        if (res != JOptionPane.OK_OPTION) return;
+
+        try {
+            target.commitEdit();
+        } catch (ParseException ignored) {
+        }
+        if (name.getText().trim().isEmpty()) {
+            warn("목표 내용을 입력해주세요.");
+            return;
+        }
+        try {
+            LocalDate.parse(due.getText().trim());
+        } catch (DateTimeParseException ex) {
+            warn("기한 형식이 올바르지 않습니다. (예: 2025-05-31)");
+            return;
+        }
+        int targetTasks = ((Number) target.getValue()).intValue();
+        analysisManager.saveGoal(currentId(), new Goal(name.getText().trim(), targetTasks, due.getText().trim()));
+        refreshGoal();
+    }
+
+    /** '진행 상황 업데이트' */
+    private void onUpdateProgress() {
+        Goal goal = analysisManager.getGoal(currentId());
+        if (goal == null) {
+            warn("먼저 학습 목표를 설정해주세요.");
+            return;
+        }
+        try {
+            spCompleted.commitEdit();
+        } catch (ParseException ignored) {
+        }
+        goal.setCompletedTasks(((Number) spCompleted.getValue()).intValue());
+        double p = analysisManager.updateGoalProgress(currentId(), goal, goal.getCompletedTasks());
+        refreshGoal();
+        if (p >= 100.0) {
+            JOptionPane.showMessageDialog(this, "\uD83C\uDF89 Goal 100% Achieved! Congratulations!",
+                    "Goal Achieved", JOptionPane.INFORMATION_MESSAGE);
+        }
+    }
+
+    // =========================================================
+    // 데이터 로딩 / 갱신
+    // =========================================================
+    private void refreshStudentList() {
+        String q = searchField.getText().trim().toLowerCase();
+        String keepId = currentStudent == null ? null : currentStudent.getStudentId();
+
+        refreshingList = true;
+        listModel.clear();
+        int selectIdx = -1;
+        for (Student s : studentManager.getStudents()) {
+            if (q.isEmpty() || s.getName().toLowerCase().contains(q) || s.getStudentId().toLowerCase().contains(q)) {
+                listModel.addElement(s);
+                if (s.getStudentId().equals(keepId)) selectIdx = listModel.size() - 1;
+            }
+        }
+        if (selectIdx < 0 && !listModel.isEmpty()) selectIdx = 0;
+        if (selectIdx >= 0) studentList.setSelectedIndex(selectIdx);
+        refreshingList = false;
+
+        studentCountLabel.setText("Students (" + listModel.size() + ")");
+
+        Student selected = studentList.getSelectedValue();
+        if (selected != currentStudent) loadStudent(selected);
+        else updateStatusBar();
+    }
+
+    private void loadStudent(Student s) {
+        currentStudent = s;
+        refreshProfile();
+        refreshTrends();
+        refreshWrongAnswers();
+        resetAnalysis();
+        refreshGoal();
+        updateStatusBar();
+    }
+
+    private String currentId() {
+        return currentStudent == null ? "" : currentStudent.getStudentId();
+    }
+
+    private void refreshProfile() {
+        if (currentStudent == null) {
+            tfStudentId.setText("");
+            tfName.setText("");
+            tfPersonalInfo.setText("");
+            summaryName.setText("No student selected");
+            summaryDetail.setText(" ");
+            summaryAvatar.set("?", Theme.SECONDARY);
+        } else {
+            Student s = currentStudent;
+            tfStudentId.setText(s.getStudentId());
+            tfName.setText(s.getName());
+            tfPersonalInfo.setText(s.getPersonalInfo());
+            cbAttendance.setSelectedItem(s.isPresent() ? "Present" : "Absent");
+            chkAssignment.setSelected(s.isAssignmentSubmitted());
+
+            summaryName.setText(s.getName());
+            summaryDetail.setText("ID: " + s.getStudentId()
+                    + "   |   Attendance: " + (s.isPresent() ? "Present" : "Absent")
+                    + "   |   Assignment: " + (s.isAssignmentSubmitted() ? "Submitted" : "Not submitted")
+                    + "   |   " + s.getPersonalInfo());
+            summaryAvatar.set(initialOf(s.getName()), avatarColor(s.getName()));
+        }
+        refreshStats();
+    }
+
+    private void refreshStats() {
+        String id = currentId();
+        List<Grade> grades = gradeManager.getGradeHistory(id);
+        if (grades.isEmpty()) {
+            lblAvg.setText("-");
+            lblRank.setText("-");
+            lblWeak.setText("-");
+            lblRank.setToolTipText(null);
+            lblWeak.setToolTipText(null);
+        } else {
+            double sum = 0;
+            for (Grade g : grades) sum += g.getScore();
+            lblAvg.setText(String.format("%.1f", sum / grades.size()));
+
+            String latest = gradeManager.getLatestExamId(id);
+            Statistics st = gradeManager.getStatistics(latest, id);
+            lblRank.setText("#" + st.getRank() + " / " + gradeManager.getParticipantCount(latest));
+            lblRank.setToolTipText("Latest exam: " + latest);
+
+            Map<String, Double> avgs = gradeManager.calculateSubjectAverages(id);
+            String weak = null;
+            for (Map.Entry<String, Double> e : avgs.entrySet()) {
+                if (weak == null || e.getValue() < avgs.get(weak)) weak = e.getKey();
+            }
+            lblWeak.setText(weak);
+            lblWeak.setToolTipText(String.format("Average %.1f", avgs.get(weak)));
+        }
+        int open = 0;
+        for (Question q : analysisManager.getWrongAnswers(id)) if (!q.isResolved()) open++;
+        lblUnresolved.setText(String.valueOf(open));
+    }
+
+    private void refreshTrends() {
+        String id = currentId();
+        String subject = (String) cbTrendSubject.getSelectedItem();
+
+        Chart chart = gradeManager.generateGradeTrendChart(id, subject);
+        trendChartPanel.setChart((JFreeChart) chart.getChartData());
+
+        gradeTableModel.setRowCount(0);
+        Map<String, Integer> last = new HashMap<>();
+        List<Object[]> rows = new ArrayList<>();
+        for (Grade g : gradeManager.getGradeHistory(id)) {
+            Integer prev = last.put(g.getSubject(), g.getScore());
+            if (!GradeManager.ALL_SUBJECTS.equals(subject) && !g.getSubject().equals(subject)) continue;
+
+            String change;
+            if (prev == null) change = "-";
+            else if (g.getScore() > prev) change = "\u25B2 " + (g.getScore() - prev);
+            else if (g.getScore() < prev) change = "\u25BC " + (prev - g.getScore());
+            else change = "0";
+            rows.add(new Object[]{g.getDate(), g.getExamId(), g.getSubject(), g.getScore(), change,
+                    GradeManager.termOf(g.getDate())});
+        }
+        Collections.reverse(rows); // 최신 기록이 위로
+        for (Object[] row : rows) gradeTableModel.addRow(row);
+    }
+
+    private void refreshWrongAnswers() {
+        String status = (String) cbWaStatus.getSelectedItem();
+        String subject = (String) cbWaSubject.getSelectedItem();
+
+        visibleWrong.clear();
+        waModel.setRowCount(0);
+
+        List<Question> all = analysisManager.getWrongAnswers(currentId());
+        int open = 0;
+        for (Question q : all) {
+            if (!q.isResolved()) open++;
+            if (STATUS_OPEN.equals(status) && q.isResolved()) continue;
+            if (STATUS_DONE.equals(status) && !q.isResolved()) continue;
+            if (!GradeManager.ALL_SUBJECTS.equals(subject) && !q.getSubject().equals(subject)) continue;
+            visibleWrong.add(q);
+            waModel.addRow(new Object[]{q.getWrongDate(), q.getQuestionId(), q.getSubject(), q.getUnit(),
+                    q.getContent(), q.isResolved() ? STATUS_DONE : STATUS_OPEN});
+        }
+        waSummaryLabel.setText(String.format("Total %d   |   Unresolved %d   |   Resolved %d",
+                all.size(), open, all.size() - open));
+    }
+
+    private void refreshGoal() {
+        Goal goal = analysisManager.getGoal(currentId());
+        btnSetGoal.setEnabled(currentStudent != null);
+
+        if (goal == null) {
+            lblGoal.setText("No goal set yet. Click 'Set Goal' to get a recommendation.");
+            progressBar.setValue(0);
+            progressBar.setString("-");
+            spCompleted.setEnabled(false);
+            btnUpdateProgress.setEnabled(false);
+            eventLabel.setText(" ");
+            return;
+        }
+
+        int target = goal.getTargetTasks();
+        int done = Math.min(goal.getCompletedTasks(), target);
+        spCompleted.setModel(new SpinnerNumberModel(done, 0, target, 1));
+        spCompleted.setEnabled(true);
+        btnUpdateProgress.setEnabled(true);
+
+        lblGoal.setText("<html><b>Goal:</b> " + esc(goal.getGoalName())
+                + "  |  Target " + target + "  |  Due " + esc(goal.getDeadline()) + "</html>");
+
+        double p = analysisManager.updateGoalProgress(currentId(), goal, done);
+        progressBar.setValue((int) Math.round(p));
+        progressBar.setString(String.format("%d / %d  (%.0f%%)", done, target, p));
+        if (p >= 100.0) {
+            eventLabel.setForeground(new Color(25, 118, 210));
+            eventLabel.setText("\uD83C\uDF89 [EVENT] Goal 100% Achieved! Congratulations!");
+        } else {
+            eventLabel.setForeground(Theme.TEXT_SUB);
+            eventLabel.setText((target - done) + " more to reach the goal.");
+        }
+    }
+
+    /** 오답이 바뀌었을 때 함께 갱신해야 하는 화면들 */
+    private void refreshWrongRelated() {
+        refreshWrongAnswers();
+        refreshStats();
+        if (lastReport != null) onRunAnalysis(); // 이미 분석 결과가 떠 있으면 최신 데이터로 다시 분석
+    }
+
+    // =========================================================
+    // 유틸리티
+    // =========================================================
+    private void warn(String message) {
+        JOptionPane.showMessageDialog(this, message, "Warning", JOptionPane.WARNING_MESSAGE);
+    }
+
+    private void addRow(JPanel p, int row, String label, JComponent comp) {
+        GridBagConstraints g = new GridBagConstraints();
+        g.gridy = row;
+        g.anchor = GridBagConstraints.WEST;
+
+        g.gridx = 0;
+        g.weightx = 0;
+        g.insets = new Insets(8, 0, 8, 16);
+        JLabel l = new JLabel(label);
+        l.setFont(Theme.FONT_BOLD);
+        l.setForeground(Theme.TEXT_SUB);
+        l.setPreferredSize(new Dimension(140, 30));
+        p.add(l, g);
+
+        g.gridx = 1;
+        g.weightx = 1;
+        g.fill = GridBagConstraints.HORIZONTAL;
+        g.insets = new Insets(8, 0, 8, 0);
+        Theme.style(comp);
+        p.add(comp, g);
+    }
+
+    private ChartPanel createChartPanel(int height) {
+        ChartPanel cp = new ChartPanel(null);
+        cp.setPreferredSize(new Dimension(600, height));
+        cp.setBackground(Color.WHITE);
+        cp.setDomainZoomable(false);
+        cp.setRangeZoomable(false);
+        cp.setMaximumDrawWidth(4000);
+        cp.setMaximumDrawHeight(4000);
+        return cp;
+    }
+
+    private static Theme.StripedRenderer centerRenderer() {
+        return new Theme.StripedRenderer() {
+            @Override
+            protected void decorate(Object value, boolean selected) {
+                setHorizontalAlignment(CENTER);
+            }
+        };
+    }
+
+    private static String[] withAllSubjects() {
+        String[] a = new String[SUBJECTS.length + 1];
+        a[0] = GradeManager.ALL_SUBJECTS;
+        System.arraycopy(SUBJECTS, 0, a, 1, SUBJECTS.length);
+        return a;
+    }
+
+    private static JLabel smallLabel(String text) {
+        JLabel l = new JLabel(text);
+        l.setFont(Theme.FONT_BOLD);
+        l.setForeground(Theme.TEXT_SUB);
+        return l;
+    }
+
+    private static JLabel boldLabel(String text) {
+        JLabel l = new JLabel(text);
+        l.setFont(Theme.FONT_BOLD);
+        l.setForeground(Theme.TEXT);
+        return l;
+    }
+
+    private static String initialOf(String name) {
+        return (name == null || name.isEmpty()) ? "?" : name.substring(0, 1).toUpperCase();
+    }
+
+    private static Color avatarColor(String name) {
+        return AVATAR_COLORS[Math.floorMod(name.hashCode(), AVATAR_COLORS.length)];
+    }
+
+    private static String esc(String s) {
+        if (s == null) return "";
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    // =========================================================
+    // 내부 클래스
+    // =========================================================
+
+    /** 문서 변경 시 Runnable 실행 */
+    private static class DocAdapter implements DocumentListener {
+        private final Runnable action;
+
+        DocAdapter(Runnable action) { this.action = action; }
+
+        @Override
+        public void insertUpdate(DocumentEvent e) { action.run(); }
+
+        @Override
+        public void removeUpdate(DocumentEvent e) { action.run(); }
+
+        @Override
+        public void changedUpdate(DocumentEvent e) { action.run(); }
+    }
+
+    /** 원형 아바타 (이름 첫 글자) */
+    private static class Avatar extends JComponent {
+        private String text = "?";
+        private Color color = Theme.PRIMARY;
+
+        Avatar(int size) {
+            setPreferredSize(new Dimension(size, size));
+        }
+
+        void set(String text, Color color) {
+            this.text = text;
+            this.color = color;
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g2.setColor(color);
+            g2.fillOval(0, 0, getWidth() - 1, getHeight() - 1);
+            g2.setColor(Color.WHITE);
+            g2.setFont(getWidth() > 40 ? new Font("SansSerif", Font.BOLD, 20) : Theme.FONT_BOLD);
+            FontMetrics fm = g2.getFontMetrics();
+            int x = (getWidth() - fm.stringWidth(text)) / 2;
+            int y = (getHeight() - fm.getHeight()) / 2 + fm.getAscent();
+            g2.drawString(text, x, y);
+            g2.dispose();
+        }
+    }
+
+    /** 학생 목록 셀 (아바타 + 이름 + ID) */
+    private static class StudentCell extends JPanel implements ListCellRenderer<Student> {
+        private final Avatar avatar = new Avatar(36);
+        private final JLabel name = new JLabel();
+        private final JLabel id = new JLabel();
+
+        StudentCell() {
+            super(new BorderLayout(12, 0));
+            setBorder(new EmptyBorder(8, 12, 8, 12));
+            JPanel text = Theme.panel(new GridLayout(2, 1));
+            name.setFont(Theme.FONT_BOLD);
+            name.setForeground(Theme.TEXT);
+            id.setFont(Theme.FONT_SMALL);
+            id.setForeground(Theme.TEXT_SUB);
+            text.add(name);
+            text.add(id);
+            add(avatar, BorderLayout.WEST);
+            add(text, BorderLayout.CENTER);
+        }
+
+        @Override
+        public Component getListCellRendererComponent(JList<? extends Student> list, Student s, int index,
+                                                      boolean isSelected, boolean cellHasFocus) {
+            name.setText(s.getName());
+            id.setText("ID: " + s.getStudentId());
+            avatar.set(initialOf(s.getName()), avatarColor(s.getName()));
+            setBackground(isSelected ? new Color(232, 236, 252) : Color.WHITE);
+            return this;
+        }
     }
 }

@@ -1,0 +1,12 @@
+C:\Users\user\edu-flat\src\controller\AnalysisManager.java
+C:\Users\user\edu-flat\src\controller\GradeManager.java
+C:\Users\user\edu-flat\src\controller\StudentManager.java
+C:\Users\user\edu-flat\src\main\Main.java
+C:\Users\user\edu-flat\src\model\Chart.java
+C:\Users\user\edu-flat\src\model\Goal.java
+C:\Users\user\edu-flat\src\model\Grade.java
+C:\Users\user\edu-flat\src\model\Question.java
+C:\Users\user\edu-flat\src\model\Report.java
+C:\Users\user\edu-flat\src\model\Statistics.java
+C:\Users\user\edu-flat\src\model\Student.java
+C:\Users\user\edu-flat\src\view\MainFrame.java
