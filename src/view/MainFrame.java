@@ -45,6 +45,8 @@ public class MainFrame extends JFrame {
     private static final String STATUS_ALL = "All";
     private static final String STATUS_OPEN = "Unresolved";
     private static final String STATUS_DONE = "Resolved";
+    private static final String UP = "\u25B2";
+    private static final String DOWN = "\u25BC";
 
     private static final Color[] AVATAR_COLORS = {
             new Color(63, 81, 181), new Color(0, 150, 136), new Color(233, 30, 99),
@@ -114,8 +116,8 @@ public class MainFrame extends JFrame {
         }
 
         setTitle("Student Grade Management System - Edu Flat");
-        setSize(1200, 860);
-        setMinimumSize(new Dimension(1000, 720));
+        setSize(1200, 880);
+        setMinimumSize(new Dimension(1000, 740));
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setLocationRelativeTo(null);
         setJMenuBar(buildMenuBar());
@@ -638,11 +640,13 @@ public class MainFrame extends JFrame {
 
     // ---------------------------------------------------------
     // Grade Trends (UC3: 성적 데이터 시각화)
+    // 위: 그래프 (남는 공간을 모두 사용) / 아래: 시험별 요약표 (고정 높이)
     // ---------------------------------------------------------
     private JComponent buildTrendsTab() {
-        JPanel page = Theme.page(new BorderLayout(0, 16));
+        JPanel page = Theme.page(new BorderLayout(0, 12));
 
-        Theme.CardPanel chartCard = new Theme.CardPanel(new BorderLayout(0, 10));
+        // 그래프 카드
+        Theme.CardPanel chartCard = new Theme.CardPanel(new BorderLayout(0, 8));
         JPanel bar = Theme.panel(new BorderLayout());
         bar.add(Theme.sectionTitle("Grade Trends"), BorderLayout.WEST);
 
@@ -655,33 +659,52 @@ public class MainFrame extends JFrame {
         bar.add(filter, BorderLayout.EAST);
         chartCard.add(bar, BorderLayout.NORTH);
 
-        trendChartPanel = createChartPanel(290);
+        trendChartPanel = createChartPanel(240);
         chartCard.add(trendChartPanel, BorderLayout.CENTER);
-        page.add(chartCard, BorderLayout.NORTH);
+        page.add(chartCard, BorderLayout.CENTER);
 
-        Theme.CardPanel tableCard = new Theme.CardPanel(new BorderLayout(0, 10));
-        tableCard.add(Theme.sectionTitle("Grade History"), BorderLayout.NORTH);
+        // 성적 기록표 카드: 시험 1회 = 1줄, 과목은 열
+        Theme.CardPanel tableCard = new Theme.CardPanel(new BorderLayout(0, 8));
+        tableCard.setBorder(new EmptyBorder(12, 18, 12, 18));
+        tableCard.add(Theme.sectionTitle("Grade History  (latest first, change vs. previous exam)"), BorderLayout.NORTH);
 
-        gradeTableModel = new DefaultTableModel(
-                new String[]{"Date", "Exam", "Subject", "Grade", "Change", "Term"}, 0) {
+        String[] cols = new String[3 + SUBJECTS.length];
+        cols[0] = "Exam";
+        cols[1] = "Date";
+        System.arraycopy(SUBJECTS, 0, cols, 2, SUBJECTS.length);
+        cols[cols.length - 1] = "Average";
+
+        gradeTableModel = new DefaultTableModel(cols, 0) {
             @Override
             public boolean isCellEditable(int row, int column) { return false; }
         };
         JTable table = new JTable(gradeTableModel);
         Theme.styleTable(table);
-        table.getColumnModel().getColumn(4).setCellRenderer(new Theme.StripedRenderer() {
+        table.setRowHeight(28);
+        table.setDefaultRenderer(Object.class, new Theme.StripedRenderer() {
             @Override
             protected void decorate(Object value, boolean selected) {
                 String s = String.valueOf(value);
                 setHorizontalAlignment(CENTER);
-                setFont(Theme.FONT_BOLD);
-                if (s.startsWith("\u25B2")) setForeground(Theme.SUCCESS);
-                else if (s.startsWith("\u25BC")) setForeground(Theme.DANGER);
-                else setForeground(Theme.TEXT_SUB);
+                if (s.contains(UP)) {
+                    setForeground(Theme.SUCCESS);
+                    setFont(Theme.FONT_BOLD);
+                } else if (s.contains(DOWN)) {
+                    setForeground(Theme.DANGER);
+                    setFont(Theme.FONT_BOLD);
+                } else {
+                    setForeground(Theme.TEXT);
+                    setFont(Theme.FONT);
+                }
             }
         });
-        tableCard.add(Theme.scroll(table), BorderLayout.CENTER);
-        page.add(tableCard, BorderLayout.CENTER);
+        table.getColumnModel().getColumn(0).setPreferredWidth(130);
+        table.getColumnModel().getColumn(1).setPreferredWidth(100);
+
+        JScrollPane sp = Theme.scroll(table);
+        sp.setPreferredSize(new Dimension(0, 175)); // 헤더 + 약 5줄
+        tableCard.add(sp, BorderLayout.CENTER);
+        page.add(tableCard, BorderLayout.SOUTH);
         return page;
     }
 
@@ -863,77 +886,100 @@ public class MainFrame extends JFrame {
 
     // ---------------------------------------------------------
     // Analysis (UC4: 취약점 분석 / UC5: 학습 목표 관리)
+    // 왼쪽: 리포트 + 목표 / 오른쪽: 단원별 오답 그래프 (전체 높이 사용)
     // ---------------------------------------------------------
     private JComponent buildAnalysisTab() {
-        JPanel page = Theme.page(new BorderLayout(0, 12));
+        JPanel page = Theme.page(new GridLayout(1, 2, 12, 0));
+
+        // ===== 왼쪽 열 =====
+        JPanel left = Theme.panel(new BorderLayout(0, 12));
 
         // 취약점 리포트
-        Theme.CardPanel report = new Theme.CardPanel(new BorderLayout(0, 8));
-        JPanel titleRow = Theme.panel(new BorderLayout());
-        titleRow.add(Theme.sectionTitle("Vulnerability Analysis Report"), BorderLayout.WEST);
-        JButton btnRun = Theme.button("Run Vulnerability Analysis", Theme.DANGER);
-        btnRun.addActionListener(e -> onRunAnalysis());
-        titleRow.add(btnRun, BorderLayout.EAST);
-        report.add(titleRow, BorderLayout.NORTH);
+        Theme.CardPanel report = new Theme.CardPanel(new BorderLayout(0, 10));
+        report.add(Theme.sectionTitle("Vulnerability Analysis Report"), BorderLayout.NORTH);
 
         lblRepSubject = new JLabel();
         lblRepType = new JLabel();
         lblRepAdvice = new JLabel();
-        for (JLabel l : new JLabel[]{lblRepSubject, lblRepType, lblRepAdvice}) l.setFont(Theme.FONT);
+        for (JLabel l : new JLabel[]{lblRepSubject, lblRepType, lblRepAdvice}) {
+            l.setFont(Theme.FONT);
+            l.setAlignmentX(Component.LEFT_ALIGNMENT);
+        }
         lblRepAdvice.setForeground(Theme.TEXT_SUB);
-        JPanel rows = Theme.panel(new GridLayout(3, 1, 0, 4));
-        rows.add(lblRepSubject);
-        rows.add(lblRepType);
-        rows.add(lblRepAdvice);
-        report.add(rows, BorderLayout.CENTER);
-        page.add(report, BorderLayout.NORTH);
 
-        // 단원별 오답 차트
-        Theme.CardPanel chartCard = new Theme.CardPanel(new BorderLayout());
-        chartCard.setBorder(new EmptyBorder(8, 8, 8, 8));
-        wrongChartPanel = createChartPanel(170);
-        chartCard.add(wrongChartPanel, BorderLayout.CENTER);
-        page.add(chartCard, BorderLayout.CENTER);
+        JPanel rows = Theme.panel(null);
+        rows.setLayout(new BoxLayout(rows, BoxLayout.Y_AXIS));
+        rows.add(lblRepSubject);
+        rows.add(Box.createVerticalStrut(6));
+        rows.add(lblRepType);
+        rows.add(Box.createVerticalStrut(8));
+        rows.add(lblRepAdvice);
+        JPanel rowsWrap = Theme.panel(new BorderLayout());
+        rowsWrap.add(rows, BorderLayout.NORTH);
+        report.add(rowsWrap, BorderLayout.CENTER);
+
+        JButton btnRun = Theme.button("Run Vulnerability Analysis", Theme.DANGER);
+        btnRun.addActionListener(e -> onRunAnalysis());
+        report.add(btnRun, BorderLayout.SOUTH);
+        left.add(report, BorderLayout.NORTH);
 
         // 학습 목표 관리
-        Theme.CardPanel goal = new Theme.CardPanel(new BorderLayout(0, 8));
+        Theme.CardPanel goal = new Theme.CardPanel(new BorderLayout(0, 10));
         goal.add(Theme.sectionTitle("Data-Driven Goal Management"), BorderLayout.NORTH);
 
         lblGoal = new JLabel();
         lblGoal.setFont(Theme.FONT);
-        btnSetGoal = Theme.button("Set Goal", Theme.PRIMARY);
-        btnSetGoal.addActionListener(e -> onSetGoal());
-        JPanel goalTop = Theme.panel(new BorderLayout(10, 0));
-        goalTop.add(lblGoal, BorderLayout.CENTER);
-        goalTop.add(btnSetGoal, BorderLayout.EAST);
+        lblGoal.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         progressBar = new JProgressBar(0, 100);
         progressBar.setStringPainted(true);
         progressBar.setFont(Theme.FONT_BOLD);
         progressBar.setForeground(Theme.SUCCESS);
         progressBar.setPreferredSize(new Dimension(0, 26));
+        progressBar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 26));
+        progressBar.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         spCompleted = new JSpinner(new SpinnerNumberModel(0, 0, 1, 1));
         spCompleted.setFont(Theme.FONT);
-        spCompleted.setPreferredSize(new Dimension(80, 32));
+        spCompleted.setPreferredSize(new Dimension(70, 32));
         btnUpdateProgress = Theme.button("Update Progress", Theme.SUCCESS);
         btnUpdateProgress.addActionListener(e -> onUpdateProgress());
-        eventLabel = new JLabel(" ");
-        eventLabel.setFont(new Font("SansSerif", Font.BOLD, 14));
-
         JPanel updateRow = Theme.panel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        updateRow.add(boldLabel("Completed tasks"));
+        updateRow.add(boldLabel("Completed"));
         updateRow.add(spCompleted);
         updateRow.add(btnUpdateProgress);
-        updateRow.add(eventLabel);
+        updateRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JPanel goalCenter = Theme.panel(new GridLayout(3, 1, 0, 8));
-        goalCenter.add(goalTop);
-        goalCenter.add(progressBar);
-        goalCenter.add(updateRow);
-        goal.add(goalCenter, BorderLayout.CENTER);
-        page.add(goal, BorderLayout.SOUTH);
+        eventLabel = new JLabel(" ");
+        eventLabel.setFont(new Font("SansSerif", Font.BOLD, 14));
+        eventLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
+        JPanel body = Theme.panel(null);
+        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+        body.add(lblGoal);
+        body.add(Box.createVerticalStrut(12));
+        body.add(progressBar);
+        body.add(Box.createVerticalStrut(10));
+        body.add(updateRow);
+        body.add(Box.createVerticalStrut(6));
+        body.add(eventLabel);
+        JPanel bodyWrap = Theme.panel(new BorderLayout());
+        bodyWrap.add(body, BorderLayout.NORTH);
+        goal.add(bodyWrap, BorderLayout.CENTER);
+
+        btnSetGoal = Theme.button("Set Goal", Theme.PRIMARY);
+        btnSetGoal.addActionListener(e -> onSetGoal());
+        goal.add(btnSetGoal, BorderLayout.SOUTH);
+        left.add(goal, BorderLayout.CENTER);
+
+        // ===== 오른쪽 열: 단원별 오답 그래프 =====
+        Theme.CardPanel chartCard = new Theme.CardPanel(new BorderLayout());
+        chartCard.setBorder(new EmptyBorder(10, 10, 10, 10));
+        wrongChartPanel = createChartPanel(300);
+        chartCard.add(wrongChartPanel, BorderLayout.CENTER);
+
+        page.add(left);
+        page.add(chartCard);
         return page;
     }
 
@@ -950,11 +996,11 @@ public class MainFrame extends JFrame {
 
     private void renderReport(Report r) {
         String hex = r.getUnresolved() == 0 ? "#43A047" : "#D32F2F"; // 취약점은 붉은색으로 강조
-        lblRepSubject.setText("<html><b>Vulnerable Subject: </b><font color='" + hex + "'><b>"
-                + esc(r.getVulnerableSubject()) + "</b></font></html>");
-        lblRepType.setText("<html><b>Vulnerable Type: </b><font color='" + hex + "'><b>"
-                + esc(r.getVulnerableType()) + "</b></font></html>");
-        lblRepAdvice.setText(r.getRecommendation());
+        lblRepSubject.setText("<html><body style='width:330px'><b>Vulnerable Subject: </b><font color='" + hex + "'><b>"
+                + esc(r.getVulnerableSubject()) + "</b></font></body></html>");
+        lblRepType.setText("<html><body style='width:330px'><b>Vulnerable Type: </b><font color='" + hex + "'><b>"
+                + esc(r.getVulnerableType()) + "</b></font></body></html>");
+        lblRepAdvice.setText(wrap(r.getRecommendation()));
         Chart chart = analysisManager.generateWrongAnswerChart(r);
         wrongChartPanel.setChart((JFreeChart) chart.getChartData());
     }
@@ -962,9 +1008,9 @@ public class MainFrame extends JFrame {
     /** 분석 결과를 지우고 '분석 실행' 안내 상태로 되돌림 */
     private void resetAnalysis() {
         lastReport = null;
-        lblRepSubject.setText("<html><b>Vulnerable Subject: </b>-</html>");
-        lblRepType.setText("<html><b>Vulnerable Type: </b>-</html>");
-        lblRepAdvice.setText("Click 'Run Vulnerability Analysis' to analyze the wrong answers.");
+        lblRepSubject.setText("<html><body style='width:330px'><b>Vulnerable Subject: </b>-</body></html>");
+        lblRepType.setText("<html><body style='width:330px'><b>Vulnerable Type: </b>-</body></html>");
+        lblRepAdvice.setText(wrap("Click 'Run Vulnerability Analysis' to analyze the wrong answers."));
         Chart chart = analysisManager.generateWrongAnswerChart(null);
         wrongChartPanel.setChart((JFreeChart) chart.getChartData());
     }
@@ -1134,29 +1180,48 @@ public class MainFrame extends JFrame {
         lblUnresolved.setText(String.valueOf(open));
     }
 
+    /** 그래프 + 시험별 요약표 갱신 */
     private void refreshTrends() {
         String id = currentId();
         String subject = (String) cbTrendSubject.getSelectedItem();
 
+        // 그래프 (과목 필터 적용)
         Chart chart = gradeManager.generateGradeTrendChart(id, subject);
         trendChartPanel.setChart((JFreeChart) chart.getChartData());
 
+        // 표: 시험 1회 = 1줄, 각 칸 = "점수  ▲증감"
         gradeTableModel.setRowCount(0);
-        Map<String, Integer> last = new HashMap<>();
+        Map<String, Integer> last = new HashMap<>(); // 과목별 직전 시험 점수
         List<Object[]> rows = new ArrayList<>();
-        for (Grade g : gradeManager.getGradeHistory(id)) {
-            Integer prev = last.put(g.getSubject(), g.getScore());
-            if (!GradeManager.ALL_SUBJECTS.equals(subject) && !g.getSubject().equals(subject)) continue;
+        for (String examId : gradeManager.getExamIds()) { // 날짜 오름차순
+            List<Grade> list = gradeManager.getExamGrades(examId, id);
+            if (list.isEmpty()) continue;
 
-            String change;
-            if (prev == null) change = "-";
-            else if (g.getScore() > prev) change = "\u25B2 " + (g.getScore() - prev);
-            else if (g.getScore() < prev) change = "\u25BC " + (prev - g.getScore());
-            else change = "0";
-            rows.add(new Object[]{g.getDate(), g.getExamId(), g.getSubject(), g.getScore(), change,
-                    GradeManager.termOf(g.getDate())});
+            Object[] row = new Object[3 + SUBJECTS.length];
+            row[0] = examId;
+            row[1] = gradeManager.getExamDate(examId);
+            for (int i = 0; i < SUBJECTS.length; i++) row[2 + i] = "-";
+
+            double sum = 0;
+            for (Grade g : list) {
+                for (int i = 0; i < SUBJECTS.length; i++) {
+                    if (!SUBJECTS[i].equals(g.getSubject())) continue;
+                    Integer prev = last.get(g.getSubject());
+                    String cell = String.valueOf(g.getScore());
+                    if (prev != null) {
+                        if (g.getScore() > prev) cell += "  " + UP + " " + (g.getScore() - prev);
+                        else if (g.getScore() < prev) cell += "  " + DOWN + " " + (prev - g.getScore());
+                    }
+                    row[2 + i] = cell;
+                }
+                sum += g.getScore();
+            }
+            for (Grade g : list) last.put(g.getSubject(), g.getScore());
+
+            row[row.length - 1] = String.format("%.1f", sum / list.size());
+            rows.add(row);
         }
-        Collections.reverse(rows); // 최신 기록이 위로
+        Collections.reverse(rows); // 최신 시험이 위로
         for (Object[] row : rows) gradeTableModel.addRow(row);
     }
 
@@ -1187,7 +1252,7 @@ public class MainFrame extends JFrame {
         btnSetGoal.setEnabled(currentStudent != null);
 
         if (goal == null) {
-            lblGoal.setText("No goal set yet. Click 'Set Goal' to get a recommendation.");
+            lblGoal.setText(wrap("No goal set yet. Click 'Set Goal' to get a recommendation."));
             progressBar.setValue(0);
             progressBar.setString("-");
             spCompleted.setEnabled(false);
@@ -1202,8 +1267,9 @@ public class MainFrame extends JFrame {
         spCompleted.setEnabled(true);
         btnUpdateProgress.setEnabled(true);
 
-        lblGoal.setText("<html><b>Goal:</b> " + esc(goal.getGoalName())
-                + "  |  Target " + target + "  |  Due " + esc(goal.getDeadline()) + "</html>");
+        lblGoal.setText("<html><body style='width:330px'><b>Goal:</b> " + esc(goal.getGoalName())
+                + "<br><span style='color:#6C757D'>Target " + target + " tasks  |  Due "
+                + esc(goal.getDeadline()) + "</span></body></html>");
 
         double p = analysisManager.updateGoalProgress(currentId(), goal, done);
         progressBar.setValue((int) Math.round(p));
@@ -1255,7 +1321,7 @@ public class MainFrame extends JFrame {
 
     private ChartPanel createChartPanel(int height) {
         ChartPanel cp = new ChartPanel(null);
-        cp.setPreferredSize(new Dimension(600, height));
+        cp.setPreferredSize(new Dimension(400, height));
         cp.setBackground(Color.WHITE);
         cp.setDomainZoomable(false);
         cp.setRangeZoomable(false);
@@ -1305,6 +1371,11 @@ public class MainFrame extends JFrame {
     private static String esc(String s) {
         if (s == null) return "";
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    /** 긴 문장이 줄바꿈되도록 HTML 로 감싼다 (왼쪽 열 폭 기준) */
+    private static String wrap(String s) {
+        return "<html><body style='width:330px'>" + esc(s) + "</body></html>";
     }
 
     // =========================================================

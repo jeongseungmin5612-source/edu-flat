@@ -6,6 +6,7 @@ import model.Question;
 import model.Report;
 import org.jfree.chart.ChartFactory;
 import org.jfree.chart.JFreeChart;
+import org.jfree.chart.axis.CategoryAxis;
 import org.jfree.chart.axis.NumberAxis;
 import org.jfree.chart.labels.StandardCategoryItemLabelGenerator;
 import org.jfree.chart.plot.CategoryPlot;
@@ -16,6 +17,7 @@ import org.jfree.data.category.DefaultCategoryDataset;
 
 import java.awt.Color;
 import java.awt.Font;
+import java.awt.Paint;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -96,7 +98,11 @@ public class AnalysisManager {
         return report;
     }
 
-    /** 단원별 미해결 오답 수 막대 그래프 (report 가 null 이면 '분석 실행' 안내만 표시) */
+    /**
+     * 단원별 미해결 오답 수 가로 막대 그래프 (report 가 null 이면 '분석 실행' 안내만 표시)
+     * - 가로 막대: 긴 단원명이 잘리지 않고 읽힌다
+     * - 가장 취약한 단원(맨 위)은 빨간색, 나머지는 주황색
+     */
     public Chart generateWrongAnswerChart(Report report) {
         Chart chart = new Chart();
 
@@ -108,31 +114,51 @@ public class AnalysisManager {
         }
 
         JFreeChart barChart = ChartFactory.createBarChart(
-                "Unresolved Wrong Answers by Unit", "Unit", "Count",
-                dataset, PlotOrientation.VERTICAL, false, true, false);
+                "Unresolved Wrong Answers by Unit", null, "Count",
+                dataset, PlotOrientation.HORIZONTAL, false, true, false);
 
         barChart.setBackgroundPaint(Color.WHITE);
-        barChart.getTitle().setFont(new Font("SansSerif", Font.BOLD, 15));
+        barChart.getTitle().setFont(new Font("SansSerif", Font.BOLD, 14));
 
         CategoryPlot plot = barChart.getCategoryPlot();
         plot.setBackgroundPaint(Color.WHITE);
         plot.setRangeGridlinePaint(new Color(228, 231, 237));
+        plot.setDomainGridlinesVisible(false);
         plot.setOutlineVisible(false);
         plot.setNoDataMessage(report == null
                 ? "Click 'Run Vulnerability Analysis' to see the result"
                 : "No unresolved wrong answers");
         plot.setNoDataMessageFont(new Font("SansSerif", Font.PLAIN, 14));
-        plot.getRangeAxis().setUpperMargin(0.2);
-        ((NumberAxis) plot.getRangeAxis()).setStandardTickUnits(NumberAxis.createIntegerTickUnits());
 
-        BarRenderer renderer = (BarRenderer) plot.getRenderer();
+        // 단원명(세로축): 길면 여러 줄로 나뉘어 표시
+        CategoryAxis unitAxis = plot.getDomainAxis();
+        unitAxis.setTickLabelFont(new Font("SansSerif", Font.PLAIN, 13));
+        unitAxis.setMaximumCategoryLabelWidthRatio(0.55f);
+        unitAxis.setCategoryMargin(0.35);
+        unitAxis.setLowerMargin(0.03);
+        unitAxis.setUpperMargin(0.03);
+
+        // 개수(가로축): 정수 눈금만
+        NumberAxis countAxis = (NumberAxis) plot.getRangeAxis();
+        countAxis.setStandardTickUnits(NumberAxis.createIntegerTickUnits());
+        countAxis.setUpperMargin(0.15);
+        countAxis.setTickLabelFont(new Font("SansSerif", Font.PLAIN, 12));
+        countAxis.setLabelFont(new Font("SansSerif", Font.BOLD, 12));
+
+        BarRenderer renderer = new BarRenderer() {
+            @Override
+            public Paint getItemPaint(int row, int column) {
+                // 정렬되어 있으므로 0번째가 가장 취약한 단원
+                return column == 0 ? new Color(229, 57, 53) : new Color(255, 167, 38);
+            }
+        };
         renderer.setBarPainter(new StandardBarPainter());
         renderer.setShadowVisible(false);
-        renderer.setSeriesPaint(0, new Color(229, 57, 53));
-        renderer.setMaximumBarWidth(0.12);
+        renderer.setMaximumBarWidth(0.2);
         renderer.setSeriesItemLabelsVisible(0, true);
         renderer.setSeriesItemLabelGenerator(0, new StandardCategoryItemLabelGenerator());
-        renderer.setSeriesItemLabelFont(0, new Font("SansSerif", Font.BOLD, 12));
+        renderer.setSeriesItemLabelFont(0, new Font("SansSerif", Font.BOLD, 13));
+        plot.setRenderer(renderer);
 
         chart.setChartData(barChart);
         return chart;
